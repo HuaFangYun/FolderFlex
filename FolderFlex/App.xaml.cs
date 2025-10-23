@@ -1,4 +1,7 @@
 ﻿using FolderFlex.Services;
+using FolderFlex.Util;
+using FolderFlexCommon.Settings;
+using FolderFlexCommon.Settings.ApplicationSettings;
 using System.IO;
 using System.Windows;
 using Application = System.Windows.Application;
@@ -9,6 +12,9 @@ public partial class App : Application
 {
     private void Application_Startup(object sender, System.Windows.StartupEventArgs e)
     {
+        var settings = ApplicationSettings.New(new IniFileParameterStore("config.flx"));
+        ThemeService.ApplyTheme(settings.Theme ?? "LightTheme");
+
         string lastCheckDateFilePath = "lastCheckDate.txt";
 
         DateTime lastCheckDate;
@@ -25,9 +31,11 @@ public partial class App : Application
                 lastCheckDate = DateTime.Now.AddDays(-6);  
         }
         else
-            lastCheckDate = DateTime.Now.AddDays(-6);  
+            lastCheckDate = DateTime.Now.AddDays(-6);
 
-        if ((DateTime.Now - lastCheckDate).TotalDays >= 5)
+        bool hasConnection = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+
+        if ((DateTime.Now - lastCheckDate).TotalDays >= 5 && hasConnection)
         {
             MessageBoxResult resultado = MessageBox.Show(
                 "Deseja verificar se existe uma nova versão disponível?",

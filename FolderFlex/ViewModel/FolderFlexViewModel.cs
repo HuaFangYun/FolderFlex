@@ -3,17 +3,18 @@ using FolderFlex.Services;
 using FolderFlex.Services.ErrorManager;
 using FolderFlex.View;
 using FolderFlexCommon.Messages;
-using MahApps.Metro.IconPacks;
+using FolderFlexCommon.Settings;
+using FolderFlexCommon.Settings.ApplicationSettings;
 using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Button = System.Windows.Controls.Button;
-using Control = System.Windows.Controls.Control;
 using MessageBox = System.Windows.MessageBox;
 using ProgressBar = System.Windows.Controls.ProgressBar;
 
@@ -51,6 +52,18 @@ public class FolderFlexViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(Renomear));
         }
     }
+
+    private bool _separarPorExtensao = false;
+    public bool SepararPorExtensao
+    {
+        get => _separarPorExtensao;
+        set
+        {
+            _separarPorExtensao = value;
+            OnPropertyChanged(nameof(SepararPorExtensao));
+        }
+    }
+
 
     private bool _somenteCopiar = false;
     public bool SomenteCopiar
@@ -157,7 +170,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
     }
 
     #endregion PROPERTIES
-
+    private readonly ApplicationSettings _settings;
     public FolderFlexViewModel(FolderFlexMain mainWindow, FolderFlexMessageProviderViewModel languageController)
     {
         VersionLabel = Assembly.GetExecutingAssembly().GetName()?.Version?.ToString();
@@ -168,7 +181,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
         errorHandler.Attach(new ErrorLogger());
 
         _languageController = languageController;
-
+        _settings = ApplicationSettings.New(new IniFileParameterStore("config.flx"));
         _mainWindow = mainWindow;
     }
 
@@ -231,7 +244,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
 
         int totalArquivos = listaSubPastas.Sum(pasta => Directory.GetFiles(pasta).Length) + listaArquivosSoltos.Length;
 
-        string[] listaCompleta = listaArquivosSoltos.Concat(listaSubPastas).ToArray();
+        string[] listaCompleta = [.. listaArquivosSoltos, .. listaSubPastas];
 
         await ProcessFilesOrFolders(listaCompleta, destino, cancelador, totalArquivos);
 
@@ -242,7 +255,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
     private async Task ProcessFilesOrFolders(string[] lista, string destino, CancellationToken cancelador, int totalArquivos)
     {
         SemaphoreSlim semaphore = new(10);
-        List<Task> tasks = new();
+        List<Task> tasks = [];
 
         foreach (string item in lista)
         {
@@ -260,13 +273,25 @@ public class FolderFlexViewModel : INotifyPropertyChanged
                 continue;
             }
 
-            string destinoArquivo = Path.Combine(destino, Path.GetFileName(item));
+            string destinoFinal = destino;
+            if (SepararPorExtensao)
+            {
+                string extensao = Path.GetExtension(item).TrimStart('.');
+                if (string.IsNullOrEmpty(extensao))
+                {
+                    extensao = "SemExtensao";
+                }
+                destinoFinal = Path.Combine(destino, extensao);
+                Directory.CreateDirectory(destinoFinal);
+            }
+
+            string destinoArquivo = Path.Combine(destinoFinal, Path.GetFileName(item));
 
             if (File.Exists(destinoArquivo)) continue;
 
             if (_mainWindow.Height < 580) _mainWindow.Height = 580;
 
-            (CancellationToken canceladorItem, ProgressBar progressBar) = AddFileComponent(item, destino);
+            (CancellationToken canceladorItem, ProgressBar progressBar) = AddFileComponent(item);
 
             await semaphore.WaitAsync(cancelador);
 
@@ -294,7 +319,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
     }
 
     private (CancellationToken itemCancelator, ProgressBar?)
-        AddFileComponent(string file, string destination)
+        AddFileComponent(string file)
     {
         CancellationTokenSource cancelatorItem = new();
 
@@ -313,7 +338,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
 
         StackPanel stackPanel = FileComponentFactory.CreateStackPanel();
 
-        PackIconPhosphorIcons fileIcon = FileComponentFactory.CreateFileIcon();
+        System.Windows.Controls.Image fileIcon = FileComponentFactory.CreateFileIcon();
 
         stackPanel.Children.Add(fileIcon);
 
@@ -345,7 +370,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
 
         Button actionButton = FileComponentFactory.CreateActionButton(_mainWindow);
 
-        PackIconGameIcons cancelIcon = FileComponentFactory.CreateGameIcon();
+        System.Windows.Controls.Image cancelIcon = FileComponentFactory.CreateGameIcon();
 
         cancelIcon.Name = $"CancelIcon{index}";
 
@@ -353,7 +378,7 @@ public class FolderFlexViewModel : INotifyPropertyChanged
 
         namesRegistered.Add(cancelIcon.Name);
 
-        PackIconLucide fileSearchIcon = FileComponentFactory.CreateFileSearchIcon();
+        System.Windows.Controls.Image fileSearchIcon = FileComponentFactory.CreateFileSearchIcon();
 
         fileSearchIcon.Name = $"SearchIcon{index}";
 
@@ -437,8 +462,8 @@ public class FolderFlexViewModel : INotifyPropertyChanged
             {
                 int index = fileComponents.IndexOf(arquivo);
 
-                Control? searchIcon = (Control)_mainWindow.FindName($"SearchIcon{index}");
-                Control? cancelIcon = (Control)_mainWindow.FindName($"CancelIcon{index}");
+                FrameworkElement? searchIcon = (FrameworkElement)_mainWindow.FindName($"SearchIcon{index}");
+                FrameworkElement? cancelIcon = (FrameworkElement)_mainWindow.FindName($"CancelIcon{index}");
 
                 searchIcon!.Visibility = Visibility.Visible;
                 cancelIcon!.Visibility = Visibility.Collapsed;
@@ -533,7 +558,8 @@ public class FolderFlexViewModel : INotifyPropertyChanged
             {
                 MessageBox.Show(string.Join('\n', errorHandler.GetErrors()));
                 errorHandler.ClearErrors();
-            };
+            }
+            ;
         }
     }
 
@@ -542,12 +568,11 @@ public class FolderFlexViewModel : INotifyPropertyChanged
         if (tempoDecorrido is null)
             return;
 
-        if (tempoDecorrido?.TotalSeconds < 1)
-            TempoFormatado = $"{tempoDecorrido?.Milliseconds}ms";
-        else if (tempoDecorrido?.TotalMinutes < 1)
-            TempoFormatado = $"{tempoDecorrido?.Seconds}s {tempoDecorrido?.Milliseconds}ms";
-        else
-            TempoFormatado = $"{tempoDecorrido?.Minutes}m {tempoDecorrido?.Seconds}s {tempoDecorrido?.Milliseconds}ms";
+        TempoFormatado = tempoDecorrido?.TotalSeconds < 1
+            ? $"{tempoDecorrido?.Milliseconds}ms"
+            : tempoDecorrido?.TotalMinutes < 1
+            ? $"{tempoDecorrido?.Seconds}s {tempoDecorrido?.Milliseconds}ms"
+            : $"{tempoDecorrido?.Minutes}m {tempoDecorrido?.Seconds}s {tempoDecorrido?.Milliseconds}ms";
 
         AllDoneVisibility = Visibility.Visible;
         _languageController.AllDoneLabel = string.Format(MessageMap.GetMessage("all_done"), ArquivosProcessados, TempoFormatado);
@@ -589,5 +614,19 @@ public class FolderFlexViewModel : INotifyPropertyChanged
     }
 
     public void Cancel()
-        => Cancelador?.Cancel();
+    {
+        Cancelador?.Cancel();
+        if (_mainWindow.Height >= 580) _mainWindow.Height = 340;
+        PastaDestino = string.Empty;
+        PastaOrigem = string.Empty;
+    }
+
+    public void ToggleTheme()
+    {
+        string currentTheme = _settings.Theme ?? "LightTheme";
+        string newTheme = currentTheme == "LightTheme" ? "DarkTheme" : "LightTheme";
+
+        ThemeService.ApplyTheme(newTheme);
+        _settings.Theme = newTheme;
+    }
 }
